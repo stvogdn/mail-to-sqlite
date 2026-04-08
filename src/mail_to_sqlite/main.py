@@ -29,7 +29,9 @@ def main():
     # Sync all messages
     parser_sync = subparsers.add_parser("sync", help="Sync all messages")
     parser_sync.add_argument(
-        "--data-dir", help="The path where the data should be stored", required=True
+        "--data-dir", 
+        help="The path where the data should be stored", 
+        required=True
     )
     parser_sync.add_argument(
         "--provider",
@@ -97,6 +99,10 @@ def main():
     parser_rebuild_threads.add_argument(
         "--data-dir", help="The path where the data should be stored", required=True
     )
+
+    if len(sys.argv) == 1:
+        parser.print_help(sys.stderr)
+        sys.exit(1)
 
     args = parser.parse_args()
 

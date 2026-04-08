@@ -10,3 +10,4 @@ demo.py
 **/*.egg-info
 result
 *.lec
+data/
