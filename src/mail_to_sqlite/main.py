@@ -43,6 +43,11 @@ def main():
         action="store_true",
     )
     parser_sync.add_argument(
+        "--account",
+        help="Account name used to prefix credential files",
+        required=True,
+    )
+    parser_sync.add_argument(
         "--clobber",
         help=(
             "attributes to clobber. Options: "
@@ -76,6 +81,11 @@ def main():
         required=True,
     )
     parser_sync_message.add_argument(
+        "--account",
+        help="Account name used to prefix credential files",
+        required=True,
+    )
+    parser_sync_message.add_argument(
         "--clobber",
         help=(
             "attributes to clobber. Options: "
@@ -98,6 +108,10 @@ def main():
         "--data-dir", help="The path where the data should be stored", required=True
     )
 
+    if len(sys.argv) == 1:
+        parser.print_help(sys.stderr)
+        sys.exit(1)
+
     args = parser.parse_args()
 
     prepare_data_dir(args.data_dir)
@@ -108,6 +122,7 @@ def main():
             sync.all_messages(
                 args.provider,
                 args.data_dir,
+                args.account,
                 full_sync=args.full_sync,
                 clobber=args.clobber or [],
                 download_attachments=args.download_attachments,
@@ -117,6 +132,7 @@ def main():
             sync.single_message(
                 args.provider,
                 args.data_dir,
+                args.account,
                 args.message_id,
                 clobber=args.clobber or [],
                 download_attachments=args.download_attachments,

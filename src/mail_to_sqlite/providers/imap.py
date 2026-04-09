@@ -17,10 +17,10 @@ class IMAPProvider(EmailProvider):
         self.conn = None
         self.username = None
         
-    def authenticate(self, data_dir: str):
+    def authenticate(self, data_dir: str, account: str):
         """Authenticate with IMAP server."""
         from .. import auth
-        credentials = auth.get_imap_credentials(data_dir)
+        credentials = auth.get_imap_credentials(data_dir, account)
         
         self.username = credentials['username']
         if credentials['insecure']:

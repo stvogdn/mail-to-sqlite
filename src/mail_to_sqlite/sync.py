@@ -6,13 +6,14 @@ from .providers.gmail import GmailProvider
 from .providers.imap import IMAPProvider
 
 
-def get_provider(provider_type: str, data_dir: str) -> EmailProvider:
+def get_provider(provider_type: str, data_dir: str, account: str) -> EmailProvider:
     """
     Get an instance of the appropriate email provider.
 
     Args:
         provider_type (str): The type of provider ('gmail' or 'imap')
         data_dir (str): Path to data directory
+        account (str): The account name
 
     Returns:
         EmailProvider: An initialized provider instance
@@ -24,20 +25,22 @@ def get_provider(provider_type: str, data_dir: str) -> EmailProvider:
     else:
         raise ValueError(f"Unsupported provider type: {provider_type}")
 
-    provider.authenticate(data_dir)
+    provider.authenticate(data_dir, account)
     return provider
 
 
-def process_attachments(provider, provider_type: str, msg):
+def process_attachments(provider, provider_type: str, account: str, msg):
     """
     Process attachments for a message.
 
     Args:
         provider: The email provider instance
         provider_type (str): 'gmail' or 'imap'
+        account (str): The account name
         msg (Message): The message containing attachments
     """
     for idx, attachment in enumerate(msg.attachments):
+        attachment['account'] = account
         try:
             # Gmail: fetch content separately
             if (
@@ -73,7 +76,7 @@ def process_attachments(provider, provider_type: str, msg):
 
 
 def all_messages(
-    provider_type: str, data_dir: str, full_sync=False, clobber=[],
+    provider_type: str, data_dir: str, account: str, full_sync=False, clobber=[],
     download_attachments=False
 ) -> int:
     """
@@ -82,6 +85,7 @@ def all_messages(
     Args:
         provider_type (str): The type of provider ('gmail' or 'imap')
         data_dir (str): Path to data directory
+        account (str): The account name to label and sync.
         full_sync (bool): Whether to do a full sync or not.
         clobber (List[str]): Fields to update on conflict
         download_attachments (bool): Whether to download attachments
@@ -89,15 +93,29 @@ def all_messages(
     Returns:
         int: The number of messages fetched.
     """
-    provider = get_provider(provider_type, data_dir)
+    provider = get_provider(provider_type, data_dir, account)
+
+    from .auth import get_sync_start_date
+    sync_start = get_sync_start_date(data_dir, account, provider_type)
 
     # Build query based on DB state if not full sync
     query = None
     if not full_sync:
-        last = db.last_indexed()
-        first = db.first_indexed()
+        last = db.last_indexed(account)
+        first = db.first_indexed(account)
+        
+        if sync_start:
+            if not last and not first:
+                last = sync_start
+            if first and first <= sync_start:
+                first = None
+            if last and last < sync_start:
+                last = sync_start
+
         if last or first:
             query = provider.build_query(after=last, before=first)
+    elif sync_start:
+        query = provider.build_query(after=sync_start)
 
     page_token = None
     run = True
@@ -114,13 +132,14 @@ def all_messages(
         ):
             try:
                 msg = provider.get_message(m["id"])
+                msg.account = account
                 db.create_message(msg, clobber)
                 print(
                     f"Synced message {msg.id} from {msg.timestamp} (Count: {i})"
                 )
 
                 if download_attachments and msg.attachments:
-                    process_attachments(provider, provider_type, msg)
+                    process_attachments(provider, provider_type, account, msg)
 
             except IntegrityError as e:
                 print(
@@ -141,7 +160,7 @@ def all_messages(
 
 
 def single_message(
-    provider_type: str, data_dir: str, message_id: str, clobber=[],
+    provider_type: str, data_dir: str, account: str, message_id: str = None, clobber=[],
     download_attachments=False
 ) -> None:
     """
@@ -150,6 +169,7 @@ def single_message(
     Args:
         provider_type (str): The type of provider ('gmail' or 'imap')
         data_dir (str): Path to data directory
+        account (str): The account name to label and sync.
         message_id: The ID of the message to fetch.
         clobber (List[str]): Fields to update on conflict
         download_attachments (bool): Whether to download attachments
@@ -157,15 +177,16 @@ def single_message(
     Returns:
         None
     """
-    provider = get_provider(provider_type, data_dir)
+    provider = get_provider(provider_type, data_dir, account)
 
     try:
         msg = provider.get_message(message_id)
+        msg.account = account
         db.create_message(msg, clobber)
         print(f"Synced message {message_id} from {msg.timestamp}")
 
         if download_attachments and msg.attachments:
-            process_attachments(provider, provider_type, msg)
+            process_attachments(provider, provider_type, account, msg)
 
     except IntegrityError as e:
         print(f"Could not process message {message_id}: {str(e)}")

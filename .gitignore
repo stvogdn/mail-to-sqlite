@@ -10,3 +10,5 @@ demo.py
 **/*.egg-info
 result
 *.lec
+.DS_Store
+data/

@@ -8,7 +8,7 @@ class EmailProvider(ABC):
     """Abstract base class for email providers."""
     
     @abstractmethod
-    def authenticate(self, data_dir: str):
+    def authenticate(self, data_dir: str, account: str):
         """Authenticate with the email provider."""
         pass
     

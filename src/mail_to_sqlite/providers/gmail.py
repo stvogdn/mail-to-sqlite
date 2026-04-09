@@ -18,9 +18,9 @@ class GmailProvider(EmailProvider):
         self.service = None
         self.credentials = None
     
-    def authenticate(self, data_dir: str):
+    def authenticate(self, data_dir: str, account: str):
         """Authenticate with Gmail."""
-        self.credentials = auth.get_gmail_credentials(data_dir)
+        self.credentials = auth.get_gmail_credentials(data_dir, account)
         self.service = build("gmail", "v1", credentials=self.credentials)
     
     def get_labels(self) -> Dict[str, str]:

@@ -24,17 +24,11 @@ class SchemaError(Exception):
 database_proxy = Proxy()
 
 class Message(Model):
-    message_id = TextField(unique=True)
-    rfc822_message_id = TextField(unique=True, null=True)
+    account = TextField()
+    message_id = TextField()
+    rfc822_message_id = TextField(null=True)
     in_reply_to = TextField(null=True)
-    in_reply_to_id = ForeignKeyField(
-        'self',
-        field='message_id',
-        backref='replies',
-        null=True,
-        on_delete='SET NULL',
-        column_name='in_reply_to_id'
-    )
+    in_reply_to_id = TextField(null=True)
     thread_id = TextField(null=True)
     sender = JSONField()
     recipients = JSONField()
@@ -50,29 +44,26 @@ class Message(Model):
     class Meta:
         database = database_proxy
         table_name = "messages"
+        indexes = (
+            (("account", "message_id"), True),
+            (("account", "rfc822_message_id"), True),
+        )
 
 
 class MessageReference(Model):
-    message = ForeignKeyField(
-        Message,
-        field='message_id',
-        backref='references',
-        on_delete='CASCADE',
-        column_name='message_id'
-    )
+    account = TextField()
+    message_id = TextField()
     refers_to_id = TextField()
 
     class Meta:
         database = database_proxy
         table_name = "message_references"
-        primary_key = CompositeKey('message', 'refers_to_id')
+        primary_key = CompositeKey('account', 'message_id', 'refers_to_id')
 
 
 class Attachment(Model):
-    message_id = ForeignKeyField(
-        Message, field='message_id', backref='attachments',
-        on_delete='CASCADE', column_name='message_id'
-    )
+    account = TextField()
+    message_id = TextField()
     filename = TextField()
     content_type = TextField()
     size = IntegerField()
@@ -81,7 +72,7 @@ class Attachment(Model):
     class Meta:
         database = database_proxy
         table_name = "attachments"
-        indexes = ((("message_id", "filename"), True),)
+        indexes = ((("account", "message_id", "filename"), True),)
 
 
 def get_expected_schema():
@@ -91,13 +82,13 @@ def get_expected_schema():
     """
     return {
         "messages": [
-            "id", "message_id", "thread_id", "sender", "recipients",
+            "id", "account", "message_id", "thread_id", "sender", "recipients",
             "labels", "subject", "body", "size", "timestamp", "is_read",
             "is_outgoing", "last_indexed", "in_reply_to", "in_reply_to_id", "rfc822_message_id"
         ],
-        "message_references": ["message_id", "refers_to_id"],
+        "message_references": ["account", "message_id", "refers_to_id"],
         "attachments": [
-            "id", "message_id", "filename", "content_type", "size",
+            "id", "account", "message_id", "filename", "content_type", "size",
             "content", "last_indexed"
         ]
     }
@@ -160,7 +151,8 @@ def create_tables(db):
     db.execute_sql("""
     CREATE TABLE "messages" (
         "id" INTEGER NOT NULL PRIMARY KEY,
-        "message_id" TEXT NOT NULL UNIQUE,
+        "account" TEXT NOT NULL,
+        "message_id" TEXT NOT NULL,
         "thread_id" TEXT,
         "sender" JSON NOT NULL,
         "recipients" JSON NOT NULL,
@@ -175,20 +167,22 @@ def create_tables(db):
         "rfc822_message_id" TEXT,
         "in_reply_to" TEXT,
         "in_reply_to_id" TEXT,
-        FOREIGN KEY ("in_reply_to_id") REFERENCES "messages"("message_id") ON DELETE SET NULL
+        UNIQUE("account", "message_id"),
+        FOREIGN KEY ("account", "in_reply_to_id") REFERENCES "messages"("account", "message_id") ON DELETE SET NULL
     );
     """)
     db.execute_sql("""
-    CREATE UNIQUE INDEX "idx_rfc822_message_id" ON "messages"("rfc822_message_id");
+    CREATE UNIQUE INDEX "idx_account_rfc822_message_id" ON "messages"("account", "rfc822_message_id") WHERE "rfc822_message_id" IS NOT NULL;
     """)
 
     # This table maps the 'References' header to messages, tracking thread history.
     db.execute_sql("""
     CREATE TABLE "message_references" (
+        "account" TEXT NOT NULL,
         "message_id" TEXT NOT NULL,
         "refers_to_id" TEXT NOT NULL,
-        FOREIGN KEY ("message_id") REFERENCES "messages"("message_id") ON DELETE CASCADE,
-        PRIMARY KEY ("message_id", "refers_to_id")
+        FOREIGN KEY ("account", "message_id") REFERENCES "messages"("account", "message_id") ON DELETE CASCADE,
+        PRIMARY KEY ("account", "message_id", "refers_to_id")
     );
     """)
 
@@ -196,17 +190,18 @@ def create_tables(db):
     db.execute_sql("""
     CREATE TABLE "attachments" (
         "id" INTEGER NOT NULL PRIMARY KEY,
+        "account" TEXT NOT NULL,
         "message_id" TEXT NOT NULL,
         "filename" TEXT NOT NULL,
         "content_type" TEXT NOT NULL,
         "size" INTEGER NOT NULL,
         "content" BLOB NOT NULL,
         "last_indexed" DATETIME NOT NULL,
-        FOREIGN KEY ("message_id") REFERENCES "messages"("message_id") ON DELETE CASCADE
+        FOREIGN KEY ("account", "message_id") REFERENCES "messages"("account", "message_id") ON DELETE CASCADE
     );
     """)
     db.execute_sql("""
-    CREATE UNIQUE INDEX "idx_attachment_message_filename" ON "attachments"("message_id", "filename");
+    CREATE UNIQUE INDEX "idx_account_attachment_message_filename" ON "attachments"("account", "message_id", "filename");
     """)
 
 
@@ -225,6 +220,7 @@ def create_message(msg, clobber=None):
         rfc822_message_id = rfc822_message_id.strip().strip('<>')
 
     message_data = {
+        "account": msg.account,
         "message_id": msg.id.strip('<>'),
         "rfc822_message_id": rfc822_message_id,
         "thread_id": msg.thread_id,
@@ -250,7 +246,7 @@ def create_message(msg, clobber=None):
             update_data[getattr(Message, field_name)] = message_data[field_name]
 
     query = Message.insert(message_data).on_conflict(
-        conflict_target=[Message.message_id],
+        conflict_target=[Message.account, Message.message_id],
         update=update_data,
     )
     query.execute()
@@ -265,7 +261,8 @@ def create_message(msg, clobber=None):
         with database_proxy.atomic():
             for ref_id in set(references):
                 MessageReference.insert(
-                    message=msg.id.strip('<>'),
+                    account=message_data["account"],
+                    message_id=msg.id.strip('<>'),
                     refers_to_id=ref_id.strip().strip('<>')
                 ).on_conflict_ignore().execute()
 
@@ -281,7 +278,10 @@ def rebuild_threads():
     subquery = (
         Parent
         .select(Parent.message_id)
-        .where(fn.TRIM(Parent.rfc822_message_id) == fn.TRIM(Message.in_reply_to))
+        .where(
+            (fn.TRIM(Parent.rfc822_message_id) == fn.TRIM(Message.in_reply_to)) &
+            (Parent.account == Message.account)
+        )
     )
 
     # Update the in_reply_to_id column with the message_id found in the subquery
@@ -299,23 +299,24 @@ def rebuild_threads():
     print(f"Updated {updated_count} message threads.")
 
 
-def last_indexed() -> datetime:
-    msg = Message.select().order_by(Message.timestamp.desc()).first()
+def last_indexed(account: str) -> datetime:
+    msg = Message.select().where(Message.account == account).order_by(Message.timestamp.desc()).first()
     if msg:
         return datetime.fromisoformat(msg.timestamp)
     else:
         return None
 
 
-def first_indexed() -> datetime:
-    msg = Message.select().order_by(Message.timestamp.asc()).first()
+def first_indexed(account: str) -> datetime:
+    msg = Message.select().where(Message.account == account).order_by(Message.timestamp.asc()).first()
     if msg:
         return datetime.fromisoformat(msg.timestamp)
     else:
         return None
 
-def attachment_exists(message_id: str, filename: str) -> bool:
+def attachment_exists(account: str, message_id: str, filename: str) -> bool:
     return Attachment.select().where(
+        (Attachment.account == account) &
         (Attachment.message_id == message_id) &
         (Attachment.filename == filename)
     ).exists()
@@ -333,6 +334,7 @@ def save_attachment(
     filename = attachment["filename"]
     counter = 1
     while Attachment.select().where(
+        (Attachment.account == attachment["account"]) &
         (Attachment.message_id == attachment["message_id"]) &
         (Attachment.filename == filename)
     ).exists():
@@ -340,6 +342,7 @@ def save_attachment(
         counter += 1
 
     Attachment.create(
+        account=attachment["account"],
         message_id=attachment["message_id"],
         filename=filename,
         content_type=attachment["content_type"],
